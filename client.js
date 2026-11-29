@@ -48,7 +48,7 @@ window.__ModuleLoader__.load({
 
     const en = {
       title: 'Cards',
-      panelSubtitle: 'Block format and a live preview.',
+      panelSubtitle: 'Block format and a live demo preview.',
       heading: 'Cards in answers',
       hint: 'Скопируйте пример ниже и вставьте его в сообщение ассистенту или в свой ответ — блок превратится в карточку.',
       example: 'Example',
@@ -62,10 +62,11 @@ window.__ModuleLoader__.load({
       statusBroken: 'Error',
       brokenHint: 'Expected a JSON object with title, rows, list and note.',
       refresh: 'Refresh',
+      demoNote: 'This is a demo preview, not plugin controls: edit the example and watch the block render. Real cards appear in answers from a dsh-card fenced block.',
     }
     const ru = {
       title: 'Карточки',
-      panelSubtitle: 'Формат блока и живой предпросмотр.',
+      panelSubtitle: 'Формат блока и демо-предпросмотр.',
       heading: 'Карточки в ответах',
       hint: 'Скопируйте пример ниже и вставьте его в сообщение ассистенту или в свой ответ — блок превратится в карточку.',
       example: 'Пример',
@@ -79,6 +80,7 @@ window.__ModuleLoader__.load({
       statusBroken: 'Ошибка',
       brokenHint: 'Ожидается объект JSON с полями title, rows, list и note.',
       refresh: 'Обновить',
+      demoNote: 'Это демо-предпросмотр, а не управление плагином: правьте пример и смотрите, как выглядит блок. Настоящие карточки появляются в ответах из блока dsh-card.',
     }
 
     /**
@@ -244,6 +246,8 @@ window.__ModuleLoader__.load({
         WebkitLineClamp: 2,
         WebkitBoxOrient: 'vertical',
         overflow: 'hidden',
+        textAlign: 'justify',
+        hyphens: 'auto',
       },
       headRight: { display: 'inline-flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flex: '0 0 auto', flexWrap: 'wrap', minWidth: 0 },
       refresh: { ...BTN.secondary, height: 32 },
@@ -271,7 +275,20 @@ window.__ModuleLoader__.load({
       },
       field: { display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 },
       label: { fontSize: 12, fontWeight: 600, color: 'var(--dsw-alias-label-secondary)' },
-      hint: { fontSize: 12, lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary)', overflowWrap: 'anywhere' },
+      hint: { fontSize: 12, lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary)', textAlign: 'justify', hyphens: 'auto' },
+      note: {
+        margin: 0,
+        boxSizing: 'border-box',
+        padding: '10px 12px',
+        borderRadius: 10,
+        border: '1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 32%, transparent)',
+        background: 'color-mix(in srgb, var(--dsw-alias-brand-primary) 7%, transparent)',
+        fontSize: 12,
+        lineHeight: 1.5,
+        color: 'var(--dsw-alias-label-secondary)',
+        textAlign: 'justify',
+        hyphens: 'auto',
+      },
       area: {
         boxSizing: 'border-box',
         width: '100%',
@@ -417,7 +434,7 @@ window.__ModuleLoader__.load({
       '}',
       '.dshc-card-title { min-width: 0; font-weight: 600; font-size: 13.5px; overflow-wrap: anywhere; }',
       '.dshc-card-subtitle { min-width: 0; font-size: 12px; opacity: .75; overflow-wrap: anywhere; }',
-      '.dshc-card-note { min-width: 0; font-size: 12px; opacity: .7; overflow-wrap: anywhere; }',
+      '.dshc-card-note { min-width: 0; font-size: 12px; opacity: .7; overflow-wrap: anywhere; text-align: justify; hyphens: auto; }',
       '.dshc-rows { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 100%; }',
       '.dshc-row { display: grid; grid-template-columns: minmax(92px, max-content) minmax(0, 1fr); gap: 12px; align-items: baseline; min-width: 0; max-width: 100%; }',
       '.dshc-row-key { min-width: 0; overflow-wrap: normal; word-break: normal; hyphens: auto; opacity: .75; }',
@@ -1043,7 +1060,14 @@ window.__ModuleLoader__.load({
           ),
           h(
             'button',
-            { type: 'button', className: 'dshc-page-refresh', style: UI.refresh, onClick: onRefresh },
+            {
+              type: 'button',
+              className: 'dshc-page-refresh',
+              style: UI.refresh,
+              title: refreshLabel,
+              'aria-label': refreshLabel,
+              onClick: onRefresh,
+            },
             refreshLabel,
           ),
           onToggle === undefined ? null : h(ToggleIcon, { open, onClick: onToggle }),
@@ -1062,12 +1086,13 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Страница настроек: на странице плагина рисует себя целиком (шапка, карточки),
-     * а в панели левого меню — только содержимое (`bare`), потому что шапку и
-     * отступы даёт `CardsPanelPage`.
+     * Экран карточек: шапка с иконкой, статус-чипом и «Обновить», демо-предпросмотр
+     * блока в двух карточках-секциях. На странице плагина (`plugins.detail.section`)
+     * рисует себя целиком; в main-панели (`panel`) — то же самое с названием плагина
+     * и явной пометкой, что предпросмотр демонстрационный, а не управление.
      */
     function CardsCard(props) {
-      const bare = props?.bare === true
+      const panel = props?.panel === true
       const t = (key) => translate(key)
       const [open, setOpen] = React.useState(true)
       const [text, setText] = React.useState(EXAMPLE)
@@ -1075,6 +1100,10 @@ window.__ModuleLoader__.load({
 
       const parsed = parseCard(text)
       const chipTone = parsed.ok ? 'ok' : 'error'
+      const resetExample = () => {
+        setText(EXAMPLE)
+        setNotice('')
+      }
 
       const copyExample = async () => {
         try {
@@ -1085,26 +1114,27 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const blocks = bare
-        ? []
-        : [
-            h('style', { key: 'page-css' }, PAGE_CSS),
-            h(PageHeader, {
-              key: 'page-head',
-              icon: '🧩',
-              title: t('heading'),
-              subtitle: t('hint'),
-              chipLabel: parsed.ok ? t('statusReady') : t('statusBroken'),
-              chipTone,
-              refreshLabel: t('refresh'),
-              onRefresh: () => {
-                setText(EXAMPLE)
-                setNotice('')
-              },
-              open,
-              onToggle: () => setOpen(!open),
-            }),
-          ]
+      const blocks = [
+        h('style', { key: 'page-css' }, PAGE_CSS),
+        h(PageHeader, {
+          key: 'page-head',
+          icon: panel ? PANEL_EMOJI : '🧩',
+          title: panel ? t('title') : t('heading'),
+          subtitle: panel ? t('panelSubtitle') : t('hint'),
+          chipLabel: parsed.ok ? t('statusReady') : t('statusBroken'),
+          chipTone,
+          refreshLabel: t('refresh'),
+          onRefresh: resetExample,
+          open,
+          onToggle: () => setOpen(!open),
+        }),
+      ]
+
+      // В main-панели подписываем предпросмотр явно: иначе страница читается как
+      // единственная настройка плагина, хотя это демо формата блока.
+      if (panel) {
+        blocks.push(h('p', { key: 'demo-note', className: 'dshc-page-note', style: UI.note }, t('demoNote')))
+      }
 
       if (open) {
         blocks.push(
@@ -1128,7 +1158,14 @@ window.__ModuleLoader__.load({
                 { className: 'dshc-page-actions' },
                 h(
                   'button',
-                  { type: 'button', className: 'dshc-page-primary', style: UI.primary, onClick: () => void copyExample() },
+                  {
+                    type: 'button',
+                    className: 'dshc-page-primary',
+                    style: UI.primary,
+                    title: t('copy'),
+                    'aria-label': t('copy'),
+                    onClick: () => void copyExample(),
+                  },
                   t('copy'),
                 ),
                 notice !== '' ? h('span', { style: UI.hint }, notice) : null,
@@ -1156,42 +1193,21 @@ window.__ModuleLoader__.load({
       }
 
       return h(
-        'div',
-        bare
-          ? { className: 'dshc-page-body', style: UI.body }
+        panel ? 'section' : 'div',
+        panel
+          ? { className: 'dshc-page', style: UI.page, 'aria-label': t('title'), 'data-dsh-panel': PANEL_ID }
           : { className: 'dshc-page', style: UI.page },
         blocks,
       )
     }
 
-    /** Заголовок панели: эмодзи-иконка, название плагина и короткий подзаголовок. */
-    function PanelHeader() {
-      return h(
-        'div',
-        { className: 'dshc-panel-head', style: UI.head },
-        h('span', { style: UI.icon, 'aria-hidden': 'true' }, PANEL_EMOJI),
-        h(
-          'div',
-          { style: UI.headText },
-          h('h1', { style: UI.title }, translate('title')),
-          h('p', { style: UI.subtitle }, translate('panelSubtitle')),
-        ),
-      )
-    }
-
     /**
-     * Главная панель плагина: та же страница настроек в центрированной колонке
-     * (maxWidth 960), но без страницы плагин-менеджера — только шапка плагина и
-     * его элементы управления.
+     * Главная панель плагина: та же страница-предпросмотр в центрированной колонке
+     * (maxWidth 960), но без страницы плагин-менеджера — шапка с «Обновить» и
+     * статус-чипом, явная пометка демо и настройки предпросмотра.
      */
     function CardsPanelPage() {
-      return h(
-        'section',
-        { className: 'dshc-page', style: UI.page, 'aria-label': translate('title'), 'data-dsh-panel': PANEL_ID },
-        h('style', { key: 'page-css' }, PAGE_CSS),
-        h(PanelHeader, { key: 'panel-head' }),
-        h(CardsCard, { key: 'settings', bare: true }),
-      )
+      return h(CardsCard, { panel: true })
     }
 
     /** Иконка строки левой панели: эмодзи в размер, который просит хост. */

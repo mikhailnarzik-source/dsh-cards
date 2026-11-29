@@ -272,6 +272,45 @@ test('событие dsh-polish:panels-changed перерегистрирует 
   assert.equal(sidebarRows(slots).length, 1, 'после повторного закрепления строка вернулась')
 })
 
+test('main-панель: шапка с «Обновить», статус-чипом и пометкой демо-предпросмотра', () => {
+  const { slots } = applyPlugin()
+  const main = slots.find((item) => item.options.name === 'main' && item.options.key === PANEL_ID)
+  const tree = survey(main.component({}))
+
+  // Кнопка «Обновить» — 32 px secondary в шапке, с подсказкой title (п.1, 27, 37).
+  const refresh = tree.nodes.find(
+    (node) => node.type === 'button' && textsOf(node).includes('t:refresh'),
+  )
+  assert.ok(refresh, 'в шапке main-панели нет кнопки «Обновить»')
+  assert.equal(refresh.props.style.height, 32, 'кнопка в шапке — 32 px')
+  assert.equal(refresh.props.style.borderRadius, 10)
+  assert.equal(refresh.props.title, 't:refresh', 'у «Обновить» есть title')
+  assert.equal(refresh.props['aria-label'], 't:refresh')
+  assert.equal(typeof refresh.props.onClick, 'function', 'обновление подключено')
+
+  // Статус-чип разбора блока — рядом с кнопкой, не пилюля.
+  const chip = tree.nodes.find((node) => node.props?.['data-dsh-cards-chip'] === 'status')
+  assert.ok(chip, 'нет статус-чипа в шапке панели')
+  assert.equal(chip.props.style.height, 32)
+  assert.equal(chip.props.style.borderRadius, 10)
+  assert.deepEqual(textsOf(chip), ['t:statusReady'], 'чип показывает состояние разбора')
+
+  // Главная страница — демо-предпросмотр, а не управление: подписано явно (п.28).
+  const note = tree.nodes.find((node) => node.props?.className === 'dshc-page-note')
+  assert.ok(note, 'нет пометки «демо-предпросмотр» на главной панели')
+  assert.deepEqual(textsOf(note), ['t:demoNote'])
+  assert.equal(note.props.style.textAlign, 'justify', 'пометка выровнена по ширине')
+  assert.equal(note.props.style.hyphens, 'auto')
+
+  // Демо-предпросмотр остаётся и в карточке страницы плагина.
+  const detail = slots.find((item) => item.options.name === 'plugins.detail.section')
+  const detailTree = survey(detail.component({ subject: { kind: 'bundle', pkg: { name: PLUGIN } } }))
+  assert.ok(
+    detailTree.nodes.some((node) => node.type === 'button' && textsOf(node).includes('t:refresh')),
+    'в plugins.detail.section кнопка «Обновить» на месте',
+  )
+})
+
 test('plugins.detail.section не сломан: карточка страницы плагина прежняя', () => {
   const { slots } = applyPlugin()
   const detail = slots.find((item) => item.options.name === 'plugins.detail.section')
