@@ -12,37 +12,51 @@ import { execFile, spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, extname, join, resolve } from 'node:path'
+import { dirname, extname, join } from 'node:path'
+import { resolveInRoots, securityRoots } from './lib/paths.mjs'
 
 export const name = 'dsh-cards'
 export const inject = ['connection']
 
 const ACTION_PATH = '/api/dsh-cards/action'
 
-/** Корни, внутри которых разрешено работать. */
-const WORKSPACES = [
-  'E:/DeepSeek Harness',
-]
+/** Корни, внутри которых разрешено работать, вычисляются на месте:
+ * реестр рабочих пространств DSH, `DSH_WORKSPACES`, текущий каталог,
+ * `DSH_HOME`/`~/.dsh` и личные папки от `homedir()`. Личных путей в коде нет. */
+function optionalService(ctx, serviceName) {
+  try {
+    const found = typeof ctx?.get === 'function' ? ctx.get(serviceName) : undefined
+    if (found !== undefined && found !== null) return found
+  } catch {
+    // сервис недоступен — работаем без него
+  }
+  return ctx?.[serviceName]
+}
 
-/** Каталоги, которые можно открыть в проводнике (только просмотр). */
-const OPEN_ROOTS = [
-  'E:/DeepSeek Harness',
-  'C:/Users/Narzik/.dsh',
-  'C:/Users/Narzik/Documents',
-  'C:/Users/Narzik/Desktop',
-  'C:/Users/Narzik/Downloads',
-]
+/** Корни безопасности для текущего host-контекста. */
+function rootsFor(ctx) {
+  let registry = []
+  try {
+    const service = optionalService(ctx, 'workspaceRegistry')
+    const list = typeof service?.list === 'function' ? service.list() : []
+    registry = Array.isArray(list)
+      ? list.map((item) => item?.path).filter((value) => typeof value === 'string')
+      : []
+  } catch {
+    registry = []
+  }
+  return securityRoots({ registry, env: process.env, cwd: process.cwd(), home: homedir() })
+}
 
-/** Путь внутри одного из разрешённых каталогов просмотра. */
-function insideOpenRoots(target) {
-  if (typeof target !== 'string' || target.trim() === '') return undefined
-  const absolute = resolve(target)
-  return OPEN_ROOTS.some((root) => {
-    const base = resolve(root)
-    return absolute === base || absolute.startsWith(base + '\\') || absolute.startsWith(base + '/')
-  })
-    ? absolute
-    : undefined
+/** Понятный текст отказа по коду проверки пути. */
+function denied(base, scope) {
+  if (base.code === 'no-roots') return 'не удалось определить рабочую папку DSH: откройте проект в DSH или задайте DSH_WORKSPACES'
+  if (base.code === 'empty') return 'путь не указан'
+  if (base.code === 'invalid') return 'путь содержит недопустимый символ'
+  if (base.code === 'dotdot') return 'путь не должен содержать «..»: ' + base.target
+  return scope === 'workspace'
+    ? 'путь вне рабочей папки: ' + base.target
+    : 'путь вне разрешённых каталогов: ' + base.target
 }
 
 function json(payload, status = 200) {
@@ -50,18 +64,6 @@ function json(payload, status = 200) {
     status,
     headers: { 'content-type': 'application/json; charset=utf-8' },
   })
-}
-
-/** Путь внутри разрешённой рабочей папки. */
-function insideWorkspace(target) {
-  if (typeof target !== 'string' || target.trim() === '') return undefined
-  const absolute = resolve(target)
-  return WORKSPACES.some((root) => {
-    const base = resolve(root)
-    return absolute === base || absolute.startsWith(base + '\\') || absolute.startsWith(base + '/')
-  })
-    ? absolute
-    : undefined
 }
 
 /** Путь к CLI DeepSeek Harness. */
@@ -602,32 +604,46 @@ export function apply(ctx) {
             body = {}
           }
           const kind = typeof body?.kind === 'string' ? body.kind : ''
-          const target = insideWorkspace(body?.target)
+          let rootsCache
+          /** Корни вычисляются один раз на запрос: реестр можно менять на лету. */
+          const roots = () => rootsCache ?? (rootsCache = rootsFor(ctx))
+          /** Разрешённый путь внутри рабочей папки DSH или отказ с текстом. */
+          const workspaceTarget = () => {
+            const result = resolveInRoots(body?.target, roots().workspaces)
+            return result.ok ? result : { ok: false, message: denied(result, 'workspace') }
+          }
+          /** Разрешённый путь для просмотра/открытия или отказ с текстом. */
+          const openTarget = () => {
+            const result = resolveInRoots(body?.target, roots().open)
+            return result.ok ? result : { ok: false, message: denied(result, 'open') }
+          }
 
           if (kind === 'git-push' || kind === 'git-pull') {
-            if (target === undefined) return json({ ok: false, message: 'путь вне рабочей папки' })
-            if (!existsSync(target)) return json({ ok: false, message: 'каталог не найден: ' + target })
+            const allowed = workspaceTarget()
+            if (!allowed.ok) return json({ ok: false, message: allowed.message })
+            if (!existsSync(allowed.path)) return json({ ok: false, message: 'каталог не найден: ' + allowed.path })
             const args = kind === 'git-push' ? ['push', 'origin', 'HEAD:main'] : ['pull', '--rebase', 'origin', 'main']
-            const result = await git(target, args)
+            const result = await git(allowed.path, args)
             return json({
               ok: result.ok,
               message: result.ok
                 ? kind === 'git-push' ? 'отправлено' : 'получено'
                 : 'git ответил ошибкой',
               output: result.output.slice(-1200),
-              target,
+              target: allowed.path,
             })
           }
 
           if (kind === 'run-tests') {
-            if (target === undefined) return json({ ok: false, message: 'путь вне рабочей папки' })
-            if (!existsSync(target)) return json({ ok: false, message: 'каталог не найден: ' + target })
-            const result = await gitInDir(target, process.execPath, ['--test'])
+            const allowed = workspaceTarget()
+            if (!allowed.ok) return json({ ok: false, message: allowed.message })
+            if (!existsSync(allowed.path)) return json({ ok: false, message: 'каталог не найден: ' + allowed.path })
+            const result = await gitInDir(allowed.path, process.execPath, ['--test'])
             return json({
               ok: result.ok,
               message: result.ok ? 'тесты прошли' : 'тесты нашли ошибки',
               output: result.output.slice(-1500),
-              target,
+              target: allowed.path,
             })
           }
 
@@ -697,10 +713,10 @@ export function apply(ctx) {
           }
 
           if (kind === 'save-as') {
-            const fileToSave = insideOpenRoots(body?.target)
-            if (fileToSave === undefined) return json({ ok: false, message: 'этот файл сохранять нельзя' })
-            if (!existsSync(fileToSave)) return json({ ok: false, message: 'файл не найден: ' + fileToSave })
-            openSaveDialog(fileToSave)
+            const allowed = openTarget()
+            if (!allowed.ok) return json({ ok: false, message: allowed.message })
+            if (!existsSync(allowed.path)) return json({ ok: false, message: 'файл не найден: ' + allowed.path })
+            openSaveDialog(allowed.path)
             return json({ ok: true, message: 'открыт диалог сохранения' })
           }
 
@@ -712,22 +728,23 @@ export function apply(ctx) {
               editor.default = editor.id === 'notepad'
             }
             const last = editors.find((editor) => editor.id === lastEditorId) ?? null
-            const target = typeof body?.target === 'string' ? insideOpenRoots(body.target) : undefined
-            const defaultApp = target === undefined ? null : await defaultAppFor(target)
-            const apps = target === undefined ? [] : await appsForFile(target)
+            const allowed = typeof body?.target === 'string' && body.target.trim() !== '' ? openTarget() : { ok: false }
+            const targetPath = allowed.ok ? allowed.path : undefined
+            const defaultApp = targetPath === undefined ? null : await defaultAppFor(targetPath)
+            const apps = targetPath === undefined ? [] : await appsForFile(targetPath)
             return json({ ok: true, editors, last, defaultApp, apps })
           }
 
           if (kind === 'open-with') {
-            const filePath = insideOpenRoots(body?.target)
-            if (filePath === undefined) return json({ ok: false, message: 'этот файл открывать нельзя' })
-            if (!existsSync(filePath)) return json({ ok: false, message: 'файл не найден: ' + filePath })
+            const allowed = openTarget()
+            if (!allowed.ok) return json({ ok: false, message: allowed.message })
+            if (!existsSync(allowed.path)) return json({ ok: false, message: 'файл не найден: ' + allowed.path })
             const appPath = typeof body?.app === 'string' ? body.app : ''
             if (!appPath.toLowerCase().endsWith('.exe') || !existsSync(appPath)) {
               return json({ ok: false, message: 'программа не найдена' })
             }
             try {
-              const child = spawn(appPath, [filePath], { detached: true, stdio: 'ignore' })
+              const child = spawn(appPath, [allowed.path], { detached: true, stdio: 'ignore' })
               child.unref()
               return json({ ok: true, message: 'открыто' })
             } catch {
@@ -747,13 +764,13 @@ export function apply(ctx) {
           }
 
           if (kind === 'open-in-editor') {
-            const fileForEditor = insideOpenRoots(body?.target)
-            if (fileForEditor === undefined) return json({ ok: false, message: 'этот файл открывать нельзя' })
-            if (!existsSync(fileForEditor)) return json({ ok: false, message: 'файл не найден: ' + fileForEditor })
+            const allowed = openTarget()
+            if (!allowed.ok) return json({ ok: false, message: allowed.message })
+            if (!existsSync(allowed.path)) return json({ ok: false, message: 'файл не найден: ' + allowed.path })
             const requested = typeof body?.editor === 'string' ? body.editor : ''
-            const editor = await openInEditor(fileForEditor, requested !== '' ? requested : lastEditorId)
+            const editor = await openInEditor(allowed.path, requested !== '' ? requested : lastEditorId)
             if (editor.ok) lastEditorId = requested !== '' ? requested : lastEditorId
-            return json({ ok: editor.ok, message: editor.ok ? 'открыто в ' + editor.editor : editor.message, target: fileForEditor })
+            return json({ ok: editor.ok, message: editor.ok ? 'открыто в ' + editor.editor : editor.message, target: allowed.path })
           }
 
           if (kind === 'open-url') {
@@ -769,10 +786,10 @@ export function apply(ctx) {
           }
 
           if (kind === 'open-file') {
-            const filePath = insideOpenRoots(body?.target)
-            if (filePath === undefined) return json({ ok: false, message: 'этот путь открывать нельзя' })
-            if (!existsSync(filePath)) return json({ ok: false, message: 'файл не найден: ' + filePath })
-            const windowsPath = filePath.replaceAll(String.fromCharCode(92), '/').replaceAll('/', String.fromCharCode(92))
+            const allowed = openTarget()
+            if (!allowed.ok) return json({ ok: false, message: allowed.message })
+            if (!existsSync(allowed.path)) return json({ ok: false, message: 'файл не найден: ' + allowed.path })
+            const windowsPath = allowed.path.replaceAll(String.fromCharCode(92), '/').replaceAll('/', String.fromCharCode(92))
             // Если у расширения нет ассоциации, Windows молча ничего не делает —
             // тогда открываем в редакторе.
             const associated = await hasFileAssociation(windowsPath)
@@ -780,26 +797,26 @@ export function apply(ctx) {
               startProcess(windowsPath)
               return json({ ok: true, message: 'открываю файл', target: windowsPath })
             }
-            const editor = await openInEditor(filePath, lastEditorId)
-            if (editor.ok) return json({ ok: true, message: 'нет ассоциации, открыто в ' + editor.editor, target: filePath })
+            const editor = await openInEditor(allowed.path, lastEditorId)
+            if (editor.ok) return json({ ok: true, message: 'нет ассоциации, открыто в ' + editor.editor, target: allowed.path })
             return json({ ok: false, message: 'нет программы для этого типа файла: выберите редактор в карточке' })
           }
 
           if (kind === 'reveal-file') {
-            const filePath = insideOpenRoots(body?.target)
-            if (filePath === undefined) return json({ ok: false, message: 'этот файл показывать нельзя' })
-            if (!existsSync(filePath)) return json({ ok: false, message: 'файл не найден: ' + filePath })
-            const windowsPath = filePath.replaceAll(String.fromCharCode(92), '/').replaceAll('/', String.fromCharCode(92))
+            const allowed = openTarget()
+            if (!allowed.ok) return json({ ok: false, message: allowed.message })
+            if (!existsSync(allowed.path)) return json({ ok: false, message: 'файл не найден: ' + allowed.path })
+            const windowsPath = allowed.path.replaceAll(String.fromCharCode(92), '/').replaceAll('/', String.fromCharCode(92))
             if (!revealFile(windowsPath)) return json({ ok: false, message: 'не удалось открыть проводник' })
             return json({ ok: true, message: 'показываю в папке', target: windowsPath })
           }
 
           if (kind === 'open-folder') {
-            const openTarget = insideOpenRoots(body?.target)
-            if (openTarget === undefined) return json({ ok: false, message: 'этот путь открывать нельзя' })
-            if (!existsSync(openTarget)) return json({ ok: false, message: 'каталог не найден: ' + openTarget })
+            const allowed = openTarget()
+            if (!allowed.ok) return json({ ok: false, message: allowed.message })
+            if (!existsSync(allowed.path)) return json({ ok: false, message: 'каталог не найден: ' + allowed.path })
             // Проводник Windows понимает только обратные слэши.
-            const windowsPath = openTarget.replace(/\//g, '\\')
+            const windowsPath = allowed.path.replace(/\//g, '\\')
             try {
               execFile('explorer.exe', [windowsPath], { windowsHide: false }, () => {})
             } catch {
