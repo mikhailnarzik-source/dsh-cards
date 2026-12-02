@@ -739,13 +739,21 @@ window.__ModuleLoader__.load({
           } else if (COLORED_KINDS.includes(action.kind)) {
             setState((previous) => ({ ...(previous ?? {}), busy: '', note: '', result: { ...((previous ?? {}).result ?? {}), [action.label]: false } }))
           } else {
-            setState((previous) => ({ ...(previous ?? {}), busy: '', note: '' }))
+            // Действия без проверки итога тоже должны объяснять отказ:
+            // например, «Сохранить как…» на Linux недоступно.
+            const failed = data?.ok !== true
+            setState((previous) => ({
+              ...(previous ?? {}),
+              busy: '',
+              note: '',
+              error: failed ? String(data?.message ?? 'действие не выполнено') : '',
+            }))
           }
         } catch {
           if (COLORED_KINDS.includes(action.kind)) {
             setState((previous) => ({ ...(previous ?? {}), busy: '', note: '', result: { ...((previous ?? {}).result ?? {}), [action.label]: false } }))
           } else {
-            setState((previous) => ({ ...(previous ?? {}), busy: '', note: '' }))
+            setState((previous) => ({ ...(previous ?? {}), busy: '', note: '', error: 'не удалось выполнить действие' }))
           }
         }
       }

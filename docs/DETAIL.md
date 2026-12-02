@@ -213,7 +213,9 @@ padding 0 12, рамкой 1 px и мягкой заливкой токеном 
 | Действия | `index.js` | маршрут `POST /api/dsh-cards/action`, запуск git, тестов, установки плагинов, открытие файлов |
 | Эталонный разбор | `lib/card.mjs` | `parseCard` с ограничениями длины; используется тестами как спецификация формы |
 | Границы путей | `lib/paths.mjs` | динамические корни (реестр DSH, `DSH_WORKSPACES`, `DSH_HOME`, `homedir()`), сравнение через `resolve`/`realpath`, запрет `..` и симлинков |
-| Список приложений Windows | `apps.ps1` | системные ассоциации файлов для «Открыть с помощью» |
+| Платформенный слой | `lib/platform.mjs` | команды открытия/показа/ссылок, диалоги, буфер обмена, иконки, ассоциации, поиск CLI; `spawn` с массивом аргументов и `shell: false` |
+| Редакторы | `lib/editors.mjs` | встроенный список с путями Windows/macOS/Linux, сканирование PATH и папок установки, запуск файла в редакторе |
+| Список приложений Windows | `apps.ps1` | системные ассоциации файлов для «Открыть с помощью» (только win32) |
 
 Карточка в переписке разбирается в браузере тем же правилом: объект, массивы
 `rows`/`list` до 40 элементов, неизвестный `tone` → `info`. Ошибка разбора
@@ -232,6 +234,11 @@ padding 0 12, рамкой 1 px и мягкой заливкой токеном 
 | «не удалось определить рабочую папку DSH» | нет рабочих пространств и не задана `DSH_WORKSPACES` | Откройте проект в DSH или задайте `DSH_WORKSPACES` |
 | «каталог не найден» | путь существует только на другой машине | Проверьте путь в проводнике |
 | «нет ассоциации, открыто в …» | у расширения нет приложения по умолчанию | Это не ошибка: файл открыт в редакторе |
+| «не найдена системная команда «open»» | в macOS нет системной `open` | Откройте файл вручную, остальные действия работают |
+| «не найдена команда «xdg-open» … xdg-utils» | в Linux не установлен `xdg-utils` | Установите пакет или откройте путь вручную |
+| «сохранение через диалог недоступно на Linux» | в Linux нет системного диалога сохранения | Скопируйте файл вручную |
+| «диалог выбора программы недоступен на Linux» | в Linux нет системного выбора программы | Добавьте программу в `~/.dsh/dsh-cards/editors.json` |
+| «не удалось сохранить файл: …» | не хватило прав или диск заполнен | Проверьте права на целевую папку |
 | «не удалось скачать: …» | ссылка недоступна или не http(s) | Проверьте ссылку и сеть |
 
 ## Ограничения и безопасность
@@ -258,10 +265,40 @@ padding 0 12, рамкой 1 px и мягкой заливкой токеном 
 | `git-pull` | `git pull --rebase origin main` |
 | `run-tests` | `node --test` в каталоге `target` |
 | `dsh-plugin-add` / `dsh-plugin-update` | `dsh plugin --profile desktop add/remove` только для `github:mikhailnarzik-source/*` |
-| `copy`, `copy-text` | буфер обмена через хост |
+| `copy`, `copy-text` | буфер обмена через хост: PowerShell на Windows, `pbcopy` на macOS, `wl-copy`/`xclip`/`xsel` на Linux |
 | `download-file` | `http`/`https` → файл в «Загрузки» |
-| `open-file`, `open-folder`, `open-url`, `reveal-file`, `save-as`, `open-with`, `pick-editor`, `open-in-editor` | открытие через Windows; только http(s) для ссылок |
+| `open-file`, `open-folder`, `open-url`, `reveal-file`, `save-as`, `open-with`, `pick-editor`, `open-in-editor` | только http(s) для ссылок; команды по платформе — см. таблицу ниже |
 
+**Команды по платформам** (`lib/platform.mjs`):
+
+| Действие | Windows | macOS | Linux |
+|---|---|---|---|
+| `open-file` / `open-folder` | `explorer.exe <file URI>` | `open <путь>` | `xdg-open <путь>` |
+| `reveal-file` | `explorer.exe /select,<file URI>` | `open -R <путь>` | `xdg-open <папка>` |
+| `open-url` | `rundll32 url.dll,FileProtocolHandler <url>` | `open <url>` | `xdg-open <url>` |
+| `open-with` | `<программа>.exe <файл>` | `open -a <приложение> <файл>` | `<программа> <файл>` |
+| `save-as` | PowerShell `SaveFileDialog` + `Copy-Item` | `osascript choose file name` + копирование в Node | ошибка «недоступно на Linux» |
+| `pick-editor` | PowerShell `OpenFileDialog` | `osascript choose application` | ошибка «недоступен на Linux» |
+| `list-editors` | PATH + `%LOCALAPPDATA%`/`%PROGRAMFILES%` + сканирование папок | PATH + `/Applications/*.app/Contents/...` | PATH + `/usr/bin`, `/usr/share`, `/snap/bin` |
+| CLI DSH | `dsh.cmd` из `%LOCALAPPDATA%`/`%PROGRAMFILES%`, затем PATH | `/usr/local/bin`, `/opt/homebrew/bin`, `Library/Application Support`, PATH | `/usr/local/bin`, `/usr/bin`, `~/.local/bin`, PATH |
+
+- При запуске `.cmd`-обёрток (CLI DSH, редактор без найденного `.exe`) на
+  Windows используется `cmd.exe /c` — это единственный способ запустить `.cmd`.
+  Аргументы и там передаются массивом, без склейки строк.
+- Windows-путь для Explorer кодируется как file URI: `,` → `%2C`, `=` → `%3D`,
+  пробел → `%20`, `#` → `%23`, `%` → `%25`; не-ASCII остаётся литералами.
+  Explorer делит собственную командную строку по `,` и `=` — без кодирования
+  путь `C:\a,b.txt` открыл бы не тот файл. Код выхода Explorer (0/1) не
+  показатель: 1 — нормальная передача уже запущенному процессу, поэтому
+  открытие считается успешным по факту запуска.
+- На macOS/Linux иконки программ не извлекаются и системный список ассоциаций
+  пуст (`apps.ps1` — Windows-only); меню «Открыть с помощью» показывает
+  редакторы и «Открыть (по умолчанию)». На macOS `.app`-пакет из диалога
+  открывается через `open -a`.
+- Все команды проверяются тестами с подменённым `spawn`: darwin/linux
+  прогоняются на Windows, пути с пробелами и кириллицей и попытки инъекций
+  входят в набор (`test/platform.test.mjs`, `test/platform-route.test.mjs`,
+  `test/editors.test.mjs`).
 - Файловые действия разрешены только внутри разрешённых каталогов. Рабочие
   папки берутся из реестра рабочих пространств DSH (`workspaceRegistry`), затем
   из `DSH_WORKSPACES` (разделитель `;` на Windows, `:` на macOS/Linux), затем из
@@ -292,12 +329,15 @@ padding 0 12, рамкой 1 px и мягкой заливкой токеном 
 
 ## Проверка
 
-```powershell
-node --test test/card.test.mjs
+```bash
+node --test test/*.test.mjs
 ```
 
-Тесты проверяют разбор полной карточки, замену неизвестного тона, безопасность
-битого JSON, отказ пустой карточке, отбрасывание мусора и обрезку списков до 40.
+172 теста. Ядро: разбор карточки, замена неизвестного тона, безопасность
+битого JSON, отказ пустой карточке, отбрасывание мусора, обрезка списков до 40.
+Платформа: `test/platform.test.mjs` (команды, PATH, CLI, диалоги, буфер,
+иконки), `test/editors.test.mjs` (список и запуск), `test/platform-route.test.mjs`
+(маршрут целиком на darwin/linux/win32). Границы путей — `test/paths.test.mjs`.
 
 ## Прокрутка страниц
 
