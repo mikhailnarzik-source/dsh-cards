@@ -322,6 +322,38 @@ test('цвета: только токены темы, жёстких hex и бе
   assert.match(dump, /var\(--dsw-alias-/, 'в стилях нет токенов темы')
 })
 
+test('«Дополнительно»: формат блока свёрнут, на виду статус и редактор', () => {
+  const { nodes, texts } = renderDetail()
+  const toggle = nodes.find((node) => node.props?.className === 'dshc-page-acc-toggle')
+  assert.ok(toggle, 'нет свёрнутого блока «Дополнительно»')
+  assert.equal(toggle.type, 'button')
+  assert.equal(toggle.props['aria-expanded'], 'false', 'по умолчанию свёрнуто')
+  assert.equal(toggle.props.title, 't:advancedTitle')
+  assert.equal(toggle.props.style.height, 32, 'кнопка-заголовок — 32 px')
+  assert.equal(toggle.props.style.borderRadius, 10)
+  assert.equal(typeof toggle.props.onClick, 'function')
+
+  const body = nodes.find((node) => node.props?.className === 'dshc-page-acc-body')
+  assert.ok(body, 'тело свёрнутого блока есть')
+  assert.equal(body.props.hidden, true, 'тело скрыто атрибутом hidden')
+
+  // Длинное описание формата — внутри «Дополнительно», а не в шапке.
+  assert.ok(textsOf(body).includes('t:hint'), 'длинная подсказка свёрнута')
+  assert.ok(textsOf(body).includes('t:brokenHint'), 'формат блока свёрнут')
+  assert.ok(texts.includes('t:advancedTitle'), 'подпись «Дополнительно» на странице')
+  assert.ok(texts.includes('t:panelSubtitle'), 'в шапке короткий подзаголовок')
+
+  // На виду по-прежнему редактор, предпросмотр и основная кнопка.
+  assert.ok(nodes.some((node) => node.type === 'textarea'), 'редактор на виду')
+  assert.ok(nodes.some((node) => node.type === 'button' && textsOf(node).includes('t:copy')), 'CTA на виду')
+  assert.ok(nodes.some((node) => node.props?.['data-dsh-cards-chip'] === 'status'), 'статус на виду')
+})
+
+test('«Дополнительно» не мешает свёрнутой странице: только шапка', () => {
+  const { nodes } = renderDetail([false])
+  assert.equal(nodes.filter((node) => node.props?.className === 'dshc-page-acc').length, 0)
+})
+
 test('свёрнутое состояние: только шапка, без карточек', () => {
   const { nodes } = renderDetail([false])
   assert.ok(nodes.some((node) => node.props?.style?.maxWidth === 960), 'страница осталась')
@@ -432,5 +464,5 @@ test('карточка: ничего не вылезает и нет фикси�
 test('версия плагина поднята на +0.0.1', async () => {
   const { readFile } = await import('node:fs/promises')
   const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
-  assert.equal(pkg.version, '1.7.17')
+  assert.equal(pkg.version, '1.7.18')
 })

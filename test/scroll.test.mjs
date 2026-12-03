@@ -22,7 +22,7 @@ const PACKAGE = JSON.parse(await readFile(new URL('../package.json', import.meta
 
 const PLUGIN = "dsh-cards"
 const PACKAGE_NAME = PACKAGE.name
-const VERSION = "1.7.17"
+const VERSION = "1.7.18"
 const ROOT_SELECTOR = ".dshc-page"
 const ARCH = "root"
 const HAS_DETAIL = true

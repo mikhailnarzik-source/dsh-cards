@@ -62,6 +62,8 @@ window.__ModuleLoader__.load({
       statusBroken: 'Error',
       brokenHint: 'Expected a JSON object with title, rows, list and note.',
       refresh: 'Refresh',
+      advancedTitle: 'More',
+      advancedHint: 'Block format and demo details are folded here.',
       demoNote: 'This is a demo preview, not plugin controls: edit the example and watch the block render. Real cards appear in answers from a dsh-card fenced block.',
     }
     const ru = {
@@ -80,6 +82,8 @@ window.__ModuleLoader__.load({
       statusBroken: 'Ошибка',
       brokenHint: 'Ожидается объект JSON с полями title, rows, list и note.',
       refresh: 'Обновить',
+      advancedTitle: 'Дополнительно',
+      advancedHint: 'Формат блока и детали демо-предпросмотра свёрнуты здесь.',
       demoNote: 'Это демо-предпросмотр, а не управление плагином: правьте пример и смотрите, как выглядит блок. Настоящие карточки появляются в ответах из блока dsh-card.',
     }
 
@@ -335,6 +339,12 @@ window.__ModuleLoader__.load({
       '.dshc-page-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;margin-top:auto;}',
       '@media (max-width: 900px){.dshc-page{padding:20px 18px 36px !important;}.dshc-page-grid{grid-template-columns:1fr !important;}}',
       '@media (max-width: 640px){.dshc-page{padding:16px 14px 28px !important;}.dshc-page-head{gap:10px;}.dshc-page-head-right{flex:1 1 100%;margin-left:0;}}',
+      // «Дополнительно»: второстепенное свёрнуто, на виду остаются статус и редактор.
+      '.dshc-page-acc{display:flex;flex-direction:column;min-width:0;border:1px solid var(--dsw-alias-border-l2);border-radius:14px;background:var(--dsw-alias-bg-layer-1);}',
+      '.dshc-page-acc-toggle{width:100%;justify-content:flex-start;gap:8px;text-align:left;font-weight:600;}',
+      '.dshc-page-acc-toggle:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover) !important;}',
+      '.dshc-page-acc-body{display:flex;flex-direction:column;gap:10px;min-width:0;padding:0 16px 16px;border-top:.5px solid var(--dsw-alias-border-l1);padding-top:14px;}',
+      '.dshc-page-acc-body[hidden]{display:none;}',
     ].join('\n')
 
     let translate = (key) => key
@@ -1093,6 +1103,30 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /** Свёрнутый раздел второстепенного: кнопка-заголовок и скрытое тело. */
+    function Accordion(props) {
+      const [open, setOpen] = React.useState(false)
+      return h(
+        'section',
+        { className: 'dshc-page-acc' },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'dshc-page-acc-toggle',
+            style: { ...BTN.secondary, height: 32, padding: '0 12px', justifyContent: 'flex-start' },
+            'aria-expanded': open === true ? 'true' : 'false',
+            title: props.title,
+            'aria-label': props.title,
+            onClick: () => setOpen(!open),
+          },
+          h('span', { 'aria-hidden': true, style: { fontSize: 12, lineHeight: 1 } }, open === true ? '▾' : '▸'),
+          h('span', null, props.title),
+        ),
+        h('div', { className: 'dshc-page-acc-body', hidden: open !== true }, props.children),
+      )
+    }
+
     /**
      * Экран карточек: шапка с иконкой, статус-чипом и «Обновить», демо-предпросмотр
      * блока в двух карточках-секциях. На странице плагина (`plugins.detail.section`)
@@ -1128,7 +1162,7 @@ window.__ModuleLoader__.load({
           key: 'page-head',
           icon: panel ? PANEL_EMOJI : '🧩',
           title: panel ? t('title') : t('heading'),
-          subtitle: panel ? t('panelSubtitle') : t('hint'),
+          subtitle: t('panelSubtitle'),
           chipLabel: parsed.ok ? t('statusReady') : t('statusBroken'),
           chipTone,
           refreshLabel: t('refresh'),
@@ -1137,12 +1171,6 @@ window.__ModuleLoader__.load({
           onToggle: () => setOpen(!open),
         }),
       ]
-
-      // В main-панели подписываем предпросмотр явно: иначе страница читается как
-      // единственная настройка плагина, хотя это демо формата блока.
-      if (panel) {
-        blocks.push(h('p', { key: 'demo-note', className: 'dshc-page-note', style: UI.note }, t('demoNote')))
-      }
 
       if (open) {
         blocks.push(
@@ -1196,6 +1224,15 @@ window.__ModuleLoader__.load({
                     h('span', { style: UI.hint }, t('brokenHint')),
                   ),
             ),
+          ),
+          // Второстепенное — формат блока и пометка демо — свёрнуто.
+          h(
+            Accordion,
+            { key: 'page-acc', title: t('advancedTitle') },
+            panel ? h('p', { className: 'dshc-page-note', style: UI.note }, t('demoNote')) : null,
+            h('p', { style: UI.hint }, t('advancedHint')),
+            h('p', { style: UI.hint }, t('hint')),
+            h('p', { style: UI.hint }, t('brokenHint')),
           ),
         )
       }
